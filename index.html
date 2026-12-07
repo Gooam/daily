@@ -100,6 +100,7 @@
     .th-cash { background: var(--cash-bg); color: var(--cash-text); font-size: 13px; border-bottom: 2px solid var(--cash-border); padding: 6px 4px; }
 
     .sum-val { font-size: 15px; font-weight: 800; background: #f8fafc; text-align: right; padding-right: 8px; }
+    .is-minus { color: var(--red); }
 
     /* 입력칸 스타일 */
     .num-input {
@@ -108,6 +109,7 @@
       background: #fff; color: #0f172a; outline: none;
     }
     .num-input:focus { border: 2px solid #2563eb; background: #eff6ff; }
+    .num-input.is-minus { color: var(--red); }
     
     .memo-input {
       width: 100%; padding: 5px 6px; font-size: 13px; font-weight: 600;
@@ -226,7 +228,7 @@
 
 <script>
   const STORAGE_KEY = "my_income_daily_ledger_v1";
-  
+
   const FIXED_ITEMS = ["고금차액", "잡금차액"];
   const CUSTOM_COUNT = 10;
 
@@ -244,6 +246,14 @@
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
     return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function normalizeDateKey(d) {
+    return String(d || "").trim().slice(0, 10);
+  }
+
+  function normalizeMonthKey(m) {
+    return String(m || "").trim().slice(0, 7);
   }
 
   function createEmptyRecord() {
@@ -268,17 +278,25 @@
     const today = getTodayStr();
     const currentM = today.substring(0, 7);
 
-    if (!appData.records) appData.records = {};
+    if (!appData.records || typeof appData.records !== "object") appData.records = {};
 
-    Object.keys(appData.records).forEach(d => {
-      const rec = appData.records[d];
-      if (rec && rec.customNames) {
-        for (let i = 1; i <= CUSTOM_COUNT; i++) {
-          if (!rec.customNames[`custom_${i}`]) rec.customNames[`custom_${i}`] = `빈칸 ${i}`;
-          if (!rec.items[`custom_${i}`]) rec.items[`custom_${i}`] = { val: "", memo: "" };
-        }
+    const cleanRecords = {};
+    Object.keys(appData.records).forEach(rawDate => {
+      const d = normalizeDateKey(rawDate);
+      if (!d) return;
+      const rec = appData.records[rawDate] || createEmptyRecord();
+      if (!rec.customNames) rec.customNames = {};
+      if (!rec.items) rec.items = {};
+      for (let i = 1; i <= CUSTOM_COUNT; i++) {
+        if (!rec.customNames[`custom_${i}`]) rec.customNames[`custom_${i}`] = `빈칸 ${i}`;
+        if (!rec.items[`custom_${i}`]) rec.items[`custom_${i}`] = { val: "", memo: "" };
       }
+      FIXED_ITEMS.forEach(name => {
+        if (!rec.items[name]) rec.items[name] = { val: "", memo: "" };
+      });
+      cleanRecords[d] = rec;
     });
+    appData.records = cleanRecords;
 
     const dates = Object.keys(appData.records).sort().reverse();
     if (dates.length === 0) {
@@ -286,10 +304,11 @@
       appData.currentMonth = currentM;
       appData.currentDate = today;
     } else {
+      appData.currentDate = normalizeDateKey(appData.currentDate);
       if (!appData.currentDate || !appData.records[appData.currentDate]) {
         appData.currentDate = dates[0];
       }
-      appData.currentMonth = appData.currentDate.substring(0, 7);
+      appData.currentMonth = normalizeMonthKey(appData.currentMonth) || appData.currentDate.substring(0, 7);
     }
     saveData();
   }
@@ -325,7 +344,7 @@
         const parsed = JSON.parse(e.target.result);
         if (parsed && parsed.records) {
           appData = parsed;
-          saveData();
+          loadData();
           renderTable();
           alert("데이터가 성공적으로 복구되었습니다!");
         } else {
@@ -340,8 +359,9 @@
   }
 
   function parseNum(val) {
-    if (!val) return 0;
-    const cleaned = String(val).replace(/,/g, '').trim();
+    if (val === null || val === undefined || val === "") return 0;
+    const cleaned = String(val).replace(/[^0-9.-]/g, '').trim();
+    if (!cleaned || cleaned === "-" || cleaned === ".") return 0;
     const num = parseFloat(cleaned);
     return isNaN(num) ? 0 : num;
   }
@@ -351,17 +371,27 @@
   }
 
   function formatInputVal(str) {
-    if (!str) return "";
-    const isMinus = str.trim().startsWith("-");
-    const raw = str.replace(/[^0-9]/g, "");
+    if (!str && str !== 0) return "";
+    const s = String(str);
+    const isMinus = s.trim().startsWith("-");
+    const raw = s.replace(/[^0-9]/g, "");
     if (!raw) return isMinus ? "-" : "";
     return (isMinus ? "-" : "") + Number(raw).toLocaleString('ko-KR');
+  }
+
+  function updateInputColor(el) {
+    if (el.value.trim().startsWith("-")) {
+      el.classList.add("is-minus");
+    } else {
+      el.classList.remove("is-minus");
+    }
   }
 
   function getMonthsList() {
     const months = new Set();
     Object.keys(appData.records).forEach(d => {
-      if (d.length >= 7) months.add(d.substring(0, 7));
+      const m = normalizeMonthKey(d);
+      if (m.length === 7) months.add(m);
     });
     months.add(getTodayStr().substring(0, 7));
     return Array.from(months).sort().reverse();
@@ -370,21 +400,23 @@
   function renderMonthSelect() {
     const sel = document.getElementById("monthSelect");
     const months = getMonthsList();
+    const curM = normalizeMonthKey(appData.currentMonth);
     sel.innerHTML = "";
     months.forEach(m => {
       const opt = document.createElement("option");
       opt.value = m;
       opt.textContent = `📅 ${m} 월`;
-      if (m === appData.currentMonth) opt.selected = true;
+      if (m === curM) opt.selected = true;
       sel.appendChild(opt);
     });
-    document.getElementById("currentMonthTitle").textContent = `[ ${appData.currentMonth} ]`;
+    document.getElementById("currentMonthTitle").textContent = `[ ${curM} ]`;
   }
 
   function renderDateSelect() {
     const sel = document.getElementById("dateSelect");
+    const curM = normalizeMonthKey(appData.currentMonth);
     const dates = Object.keys(appData.records)
-      .filter(d => d.startsWith(appData.currentMonth))
+      .filter(d => normalizeMonthKey(d) === curM)
       .sort()
       .reverse();
 
@@ -436,9 +468,11 @@
       const itemData = rec.items[key];
       const isCustom = key.startsWith("custom_");
       const displayName = isCustom ? (rec.customNames[key] || key) : key;
+      const formattedVal = formatInputVal(String(itemData.val || ""));
+      const minusClass = formattedVal.trim().startsWith("-") ? "is-minus" : "";
 
       const tr = document.createElement("tr");
-      
+
       let nameHtml = "";
       if (isCustom) {
         nameHtml = `<input type="text" class="name-input" value="${displayName}" onfocus="if(this.value.startsWith('빈칸')) this.value='';" oninput="onNameInput('${key}', this)">`;
@@ -449,8 +483,8 @@
       tr.innerHTML = `
         <td class="col-name">${nameHtml}</td>
         <td>
-          <input type="text" inputmode="numeric" class="num-input"
-            value="${formatInputVal(String(itemData.val))}" placeholder="0"
+          <input type="text" inputmode="numeric" class="num-input ${minusClass}"
+            value="${formattedVal}" placeholder="0"
             oninput="onItemInput('${key}', 'val', this)">
         </td>
         <td>
@@ -480,6 +514,7 @@
     if (type === 'val') {
       const formatted = formatInputVal(el.value);
       el.value = formatted;
+      updateInputColor(el);
       rec.items[key].val = formatted.replace(/,/g, '');
     }
     saveData();
@@ -490,7 +525,7 @@
     activeMemoKey = key;
     const rec = appData.records[appData.currentDate];
     const currentMemo = (rec && rec.items[key]) ? rec.items[key].memo : "";
-    
+
     document.getElementById("memoModalTitle").textContent = `✏️ [ ${displayName} ] 비고 상세`;
     document.getElementById("memoModalText").value = currentMemo;
     document.getElementById("memoModal").style.display = "flex";
@@ -513,43 +548,55 @@
     closeMemoModal();
   }
 
+  function sumRecordItems(rec) {
+    if (!rec || !rec.items || typeof rec.items !== "object") return 0;
+    let total = 0;
+    Object.keys(rec.items).forEach(key => {
+      const entry = rec.items[key];
+      if (entry && typeof entry === "object") {
+        total += parseNum(entry.val);
+      } else {
+        total += parseNum(entry);
+      }
+    });
+    return total;
+  }
+
   function calculateTotals() {
     let dailySum = 0;
     let cumulativeSum = 0;
 
     if (appData.currentDate && appData.records[appData.currentDate]) {
-      const rec = appData.records[appData.currentDate];
-      if (rec.items) {
-        Object.keys(rec.items).forEach(key => {
-          dailySum += parseNum(rec.items[key].val);
-        });
-      }
+      dailySum = sumRecordItems(appData.records[appData.currentDate]);
     }
 
-    if (appData.currentMonth) {
+    const curM = normalizeMonthKey(appData.currentMonth || (appData.currentDate && appData.currentDate.substring(0, 7)));
+    if (curM) {
       Object.keys(appData.records).forEach(d => {
-        if (d.startsWith(appData.currentMonth)) {
-          const r = appData.records[d];
-          if (r && r.items) {
-            Object.keys(r.items).forEach(key => {
-              cumulativeSum += parseNum(r.items[key].val);
-            });
-          }
+        if (normalizeMonthKey(d) === curM) {
+          cumulativeSum += sumRecordItems(appData.records[d]);
         }
       });
     }
 
-    document.getElementById("sumDaily").textContent = formatCash(dailySum);
-    document.getElementById("sumCumulative").textContent = formatCash(cumulativeSum);
+    const dailyEl = document.getElementById("sumDaily");
+    const cumEl = document.getElementById("sumCumulative");
+
+    dailyEl.textContent = formatCash(dailySum);
+    cumEl.textContent = formatCash(cumulativeSum);
+
+    dailyEl.classList.toggle("is-minus", Math.round(dailySum) < 0);
+    cumEl.classList.toggle("is-minus", Math.round(cumulativeSum) < 0);
   }
 
   function changeMonth(m) {
-    appData.currentMonth = m;
+    const cleanM = normalizeMonthKey(m);
+    appData.currentMonth = cleanM;
     const dates = Object.keys(appData.records)
-      .filter(d => d.startsWith(m))
+      .filter(d => normalizeMonthKey(d) === cleanM)
       .sort()
       .reverse();
-    
+
     if (dates.length > 0) {
       appData.currentDate = dates[0];
     } else {
@@ -560,8 +607,10 @@
   }
 
   function changeDate(d) {
-    if (!d) return;
-    appData.currentDate = d;
+    const cleanD = normalizeDateKey(d);
+    if (!cleanD) return;
+    appData.currentDate = cleanD;
+    appData.currentMonth = cleanD.substring(0, 7);
     saveData();
     renderTable();
   }
@@ -577,7 +626,7 @@
   }
 
   function confirmAddDate() {
-    const d = document.getElementById("newDateInput").value;
+    const d = normalizeDateKey(document.getElementById("newDateInput").value);
     if (!d) return;
     if (!appData.records[d]) {
       appData.records[d] = createEmptyRecord();
