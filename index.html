@@ -12,6 +12,9 @@
       --gold-bg: #fefce8;
       --gold-border: #fde047;
       --gold-text: #854d0e;
+      --upto-bg: #eff6ff;
+      --upto-border: #93c5fd;
+      --upto-text: #1d4ed8;
       --cash-bg: #f0fdf4;
       --cash-border: #86efac;
       --cash-text: #166534;
@@ -96,10 +99,12 @@
     .col-val { width: 33%; }
     .col-memo { width: 33%; }
 
-    .th-gold { background: var(--gold-bg); color: var(--gold-text); font-size: 13px; border-bottom: 2px solid var(--gold-border); padding: 6px 4px; }
-    .th-cash { background: var(--cash-bg); color: var(--cash-text); font-size: 13px; border-bottom: 2px solid var(--cash-border); padding: 6px 4px; }
+    .summary-table .col-sum { width: 33.33%; }
+    .th-gold { background: var(--gold-bg); color: var(--gold-text); font-size: 12px; border-bottom: 2px solid var(--gold-border); padding: 6px 3px; }
+    .th-upto { background: var(--upto-bg); color: var(--upto-text); font-size: 12px; border-bottom: 2px solid var(--upto-border); padding: 6px 3px; }
+    .th-cash { background: var(--cash-bg); color: var(--cash-text); font-size: 12px; border-bottom: 2px solid var(--cash-border); padding: 6px 3px; }
 
-    .sum-val { font-size: 15px; font-weight: 800; background: #f8fafc; text-align: right; padding-right: 8px; }
+    .sum-val { font-size: 14px; font-weight: 800; background: #f8fafc; text-align: right; padding-right: 6px; }
     .is-minus { color: var(--red); }
 
     /* 입력칸 스타일 */
@@ -159,24 +164,24 @@
     <input type="file" id="restoreFileObj" style="display:none" accept=".json" onchange="restoreDataFile(event)">
   </div>
 
-  <!-- 2. 상단 고정 요약 전광판 (합계 / 누적합계) -->
+  <!-- 2. 상단 고정 요약 전광판 (당일 합계 / 당일까지만 누적 / 이번달 누적합계) -->
   <div class="summary-card">
     <div class="summary-header">
       <span>📊 수입일계표 요약</span>
       <span id="currentMonthTitle" style="color:#2563eb; font-weight:800;"></span>
     </div>
-    <table>
+    <table class="summary-table">
       <thead>
         <tr>
-          <th class="col-name">구분</th>
-          <th class="col-val th-gold">🟡 당일 합계</th>
-          <th class="col-memo th-cash">💵 이번달 누적합계</th>
+          <th class="col-sum th-gold">🟡 당일 합계</th>
+          <th class="col-sum th-upto">📌 당일까지만 누적</th>
+          <th class="col-sum th-cash">💵 이번달 누적합계</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td class="col-name">금 액</td>
           <td class="sum-val" id="sumDaily">0</td>
+          <td class="sum-val" id="sumUpToDate">0</td>
           <td class="sum-val" id="sumCumulative">0</td>
         </tr>
       </tbody>
@@ -564,6 +569,7 @@
 
   function calculateTotals() {
     let dailySum = 0;
+    let upToDateSum = 0;
     let cumulativeSum = 0;
 
     if (appData.currentDate && appData.records[appData.currentDate]) {
@@ -571,21 +577,30 @@
     }
 
     const curM = normalizeMonthKey(appData.currentMonth || (appData.currentDate && appData.currentDate.substring(0, 7)));
+    const curD = normalizeDateKey(appData.currentDate);
+
     if (curM) {
       Object.keys(appData.records).forEach(d => {
         if (normalizeMonthKey(d) === curM) {
-          cumulativeSum += sumRecordItems(appData.records[d]);
+          const dayTotal = sumRecordItems(appData.records[d]);
+          cumulativeSum += dayTotal;
+          if (curD && d <= curD) {
+            upToDateSum += dayTotal;
+          }
         }
       });
     }
 
     const dailyEl = document.getElementById("sumDaily");
+    const uptoEl = document.getElementById("sumUpToDate");
     const cumEl = document.getElementById("sumCumulative");
 
     dailyEl.textContent = formatCash(dailySum);
+    uptoEl.textContent = formatCash(upToDateSum);
     cumEl.textContent = formatCash(cumulativeSum);
 
     dailyEl.classList.toggle("is-minus", Math.round(dailySum) < 0);
+    uptoEl.classList.toggle("is-minus", Math.round(upToDateSum) < 0);
     cumEl.classList.toggle("is-minus", Math.round(cumulativeSum) < 0);
   }
 
